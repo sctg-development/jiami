@@ -14,4 +14,5 @@ non-trivial module, and update it in the same commit as the change.
 | [envelope-format.md](envelope-format.md) | `src/envelope.rs`, the PNG layout and the mask |
 | [security.md](security.md) | anything touching keys, filenames, limits or error handling |
 | [development.md](development.md) | build, tests, dependencies, how to change a format |
+| [CI/CD guide](../skills/jiami/references/ci.md) | options or messages used in workflows. It lives in the skill, so that agents get it too, and is the only copy |
 | [release.md](release.md) | CI, the release workflow, supported platforms, how to cut a release |

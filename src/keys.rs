@@ -74,6 +74,25 @@ pub fn load_identities(path: &Path) -> Result<Vec<BoxedIdentity>, JiamiError> {
     Ok(identities)
 }
 
+/// Parses private keys given as text, as in a command line or a CI secret.
+///
+/// Accepts a bare `AGE-SECRET-KEY-...` as well as the whole content of an
+/// identity file, since both are commonly pasted in a secret. Text without any
+/// key gives an empty list: a CI system replaces a missing secret by an empty
+/// text, and the caller may have keys from elsewhere.
+///
+/// # Errors
+/// [`JiamiError::InvalidIdentity`], which never contains the text.
+pub fn parse_identities(text: &str) -> Result<Vec<BoxedIdentity>, JiamiError> {
+    // Pasted keys often carry spaces around them, which the parser refuses.
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    age::IdentityFile::from_buffer(lines.join("\n").as_bytes())
+        // The original error is dropped, so that it can never leak the key.
+        .map_err(|_| JiamiError::InvalidIdentity)?
+        .into_identities()
+        .map_err(|_| JiamiError::InvalidIdentity)
+}
+
 /// Generates a key pair and returns `(identity file text, public key)`.
 ///
 /// The text uses the standard identity-file layout (a `# public key:` comment
@@ -111,6 +130,22 @@ mod tests {
             let (_, public) = generate_identity(kind);
             assert!(parse_recipient(&public).is_ok(), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn identities_are_parsed_from_text() {
+        let (file, _) = generate_identity(KeyKind::Pq);
+        let key = file.lines().last().unwrap();
+        for text in [file.clone(), key.to_string(), format!("  {key} \r\n")] {
+            assert_eq!(parse_identities(&text).unwrap().len(), 1);
+        }
+        assert!(parse_identities(" \n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bad_private_key_is_not_repeated_in_the_error() {
+        let error = parse_identities("AGE-SECRET-KEY-TYPO").err().unwrap();
+        assert!(!format!("{error} {error:?}").contains("TYPO"));
     }
 
     #[test]

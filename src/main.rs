@@ -1,4 +1,4 @@
-//! Command-line interface: `jiami keygen | encrypt | decrypt`.
+//! Command-line interface: `jiami keygen | encrypt | decrypt | upgrade`.
 //!
 //! This file holds the argument definitions and all file reads and writes.
 //! Choosing which files to process is the job of the `selection` module, and
@@ -8,6 +8,7 @@
 //! (even one file out of a thousand), 2 for a syntax error found by `clap`.
 
 mod selection;
+mod upgrade;
 
 use std::{
     collections::HashSet,
@@ -50,6 +51,11 @@ enum Command {
     Encrypt(EncryptArgs),
     /// Decrypt PNG images back into the original files and directories.
     Decrypt(DecryptArgs),
+    /// Replace this program by the latest release published on GitHub.
+    ///
+    /// This is the only command that uses the network. It needs no other
+    /// program.
+    Upgrade(UpgradeArgs),
 }
 
 /// Arguments of `jiami keygen`.
@@ -82,6 +88,14 @@ impl FilterArgs {
     fn compile(&self) -> Result<PathFilter, JiamiError> {
         PathFilter::new(&self.globs, &self.regexes)
     }
+}
+
+/// Arguments of `jiami upgrade`.
+#[derive(Args)]
+struct UpgradeArgs {
+    /// Only tell whether a newer version exists, without installing it.
+    #[arg(long)]
+    check: bool,
 }
 
 /// Arguments of `jiami encrypt`.
@@ -117,8 +131,25 @@ struct DecryptArgs {
     #[command(flatten)]
     filter: FilterArgs,
     /// Identity file (private key); repeat for several files.
-    #[arg(short = 'i', long = "identity", required = true)]
+    #[arg(
+        short = 'i',
+        long = "identity",
+        value_name = "FILE",
+        required_unless_present = "identity_keys"
+    )]
     identities: Vec<PathBuf>,
+    /// Private key itself (AGE-SECRET-KEY-...) instead of a file; repeat for
+    /// several keys. Other users of the computer can see it in the list of
+    /// processes: prefer the environment variable, notably in CI jobs.
+    // The value is hidden, as `--help` would otherwise print the key.
+    #[arg(
+        short = 'k',
+        long = "identity-key",
+        value_name = "KEY",
+        env = "JIAMI_IDENTITY_KEY",
+        hide_env_values = true
+    )]
+    identity_keys: Vec<String>,
     /// Exact output path, for a single input file, ignoring the stored path.
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -136,6 +167,7 @@ fn main() -> ExitCode {
         Command::Keygen(args) => run_keygen(args),
         Command::Encrypt(args) => run_encrypt(args),
         Command::Decrypt(args) => run_decrypt(args),
+        Command::Upgrade(args) => upgrade::run(args.check),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -269,6 +301,14 @@ fn run_decrypt(args: DecryptArgs) -> Result<(), JiamiError> {
     let mut identities = Vec::new();
     for path in &args.identities {
         identities.extend(keys::load_identities(path)?);
+    }
+    for text in &args.identity_keys {
+        identities.extend(keys::parse_identities(text)?);
+    }
+    // Typically a CI secret that is not defined. Without this check, every
+    // image would be reported as encrypted for someone else.
+    if identities.is_empty() {
+        return Err(JiamiError::NoIdentities);
     }
     let filter = args.filter.compile()?;
     if args.output.is_some() {

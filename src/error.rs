@@ -41,8 +41,13 @@ pub enum JiamiError {
     NoRecipients,
 
     /// Decryption was requested without any identity (private key).
-    #[error("no identity found in the given identity files")]
+    #[error("no identity (private key) given")]
     NoIdentities,
+
+    /// A private key given as text is malformed. The text is left out on
+    /// purpose: messages end up in logs, and it may be a real key with a typo.
+    #[error("the private key given directly is not a valid age identity")]
+    InvalidIdentity,
 
     /// The PNG decoded fine but does not hold a jiami envelope.
     #[error("not a jiami envelope: {0}")]
@@ -77,6 +82,10 @@ pub enum JiamiError {
     /// The combination of command-line arguments makes no sense.
     #[error("{0}")]
     Usage(String),
+
+    /// `jiami upgrade` stopped; the installed program was not changed.
+    #[error("upgrade failed: {0}")]
+    Upgrade(String),
 
     /// Two different files of one run would be restored at the same place.
     #[error("two files have the same destination: {0}")]

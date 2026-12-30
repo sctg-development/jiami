@@ -1,6 +1,6 @@
 [package]
 name = "sctg-jiami"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Encrypt any file with age and store it as a PNG image of noise"
@@ -11,19 +11,35 @@ categories = ["command-line-utilities", "cryptography"]
 
 [dependencies]
 age = "=0.13.0"
-clap = { version = "4.6.10", features = ["derive"] }
+# `env` lets CI jobs give the private key without showing it in a command line.
+clap = { version = "4.6.10", features = ["derive", "env"] }
+# Reads the release archives in `upgrade`; `png` already brings it.
+flate2 = "1.1"
 getrandom = "0.4.4"
 # Patterns of `--glob` and `--regex`, only used by the command line.
 globset = "0.4.22"
 png = "0.18.1"
 regex = "1.13.2"
+# TLS of `upgrade`. `ring` rather than the default `aws-lc-rs`, which is harder
+# to build: it only needs a C compiler, with no CMake.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Compares the installed version with the latest release in `upgrade`.
+semver = "1.0.28"
 sha2 = "0.11.0"
+# Without the extended attributes, as only one file is read from the archive.
+tar = { version = "0.4", default-features = false }
+# Private folder in which `upgrade` prepares the new binary.
+tempfile = "3.27.0"
 thiserror = "2.0.24"
+# HTTPS of `upgrade`. Embedded, so that no external program is needed.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 # Version 2 on purpose: `age` already brings it, so nothing new is compiled.
 walkdir = "2.5"
 
-[dev-dependencies]
-tempfile = "3.27.0"
+# Windows cannot overwrite a running program; this crate knows the workaround.
+# Unix only needs a rename.
+[target.'cfg(windows)'.dependencies]
+self-replace = "1.5.1"
 
 [lib]
 name = "sctg_jiami"
