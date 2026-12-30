@@ -50,10 +50,33 @@ pub fn open(
     age_bytes: &[u8],
     identities: &[BoxedIdentity],
 ) -> Result<(Header, Vec<u8>), JiamiError> {
+    open_if(age_bytes, identities, |_| true)?
+        // Cannot happen, as the condition above accepts every header.
+        .ok_or(JiamiError::InvalidContainer("missing content"))
+}
+
+/// Same as [`open`], but decrypts the content only if `accept` returns true
+/// for the header. Returns `None` otherwise.
+///
+/// Names are encrypted, so searching a file by name means opening every image.
+/// Stopping after the header avoids decrypting up to 100 MiB for nothing.
+/// The header given to `accept` is already authenticated by age, but the
+/// content that follows is not checked when the file is declined.
+///
+/// # Errors
+/// Same as [`open`].
+pub fn open_if(
+    age_bytes: &[u8],
+    identities: &[BoxedIdentity],
+    accept: impl FnOnce(&Header) -> bool,
+) -> Result<Option<(Header, Vec<u8>)>, JiamiError> {
     let decryptor = age::Decryptor::new_buffered(age_bytes)?;
     let mut reader = decryptor.decrypt(identities.iter().map(|i| &**i as &dyn age::Identity))?;
 
     let header = Header::read_from(&mut reader)?;
+    if !accept(&header) {
+        return Ok(None);
+    }
 
     // Read one byte more than the limit so that an oversized payload is
     // detected instead of being silently truncated.
@@ -67,5 +90,5 @@ pub fn open(
             limit: MAX_INPUT_BYTES,
         });
     }
-    Ok((header, content))
+    Ok(Some((header, content)))
 }

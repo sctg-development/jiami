@@ -61,7 +61,7 @@ A tag with a suffix (`v1.0.0-rc.1`) is published as a pre-release.
 ## How to cut a release
 
 1. Set the new `version` in `Cargo.toml` and refresh the lock file
-   (`cargo update -p rust-jiami`, or `cargo build`).
+   (`cargo update -p sctg-jiami`, or `cargo build`).
 2. Commit, and make sure CI is green on `main`.
 3. Tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
 

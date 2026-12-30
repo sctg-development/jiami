@@ -33,6 +33,14 @@ disagree with reality.
 |---|---|---|
 | `0x0001` | `FILENAME` | UTF-8 original file name. **Untrusted on read.** |
 | `0x0002` | `MTIME` | `u64` seconds since the Unix epoch. |
+| `0x0003` | `RELATIVE_PATH` | UTF-8 path below the encrypted directory, `/` separators, file name included. Absent from 0.1. **Untrusted on read.** |
+
+`RELATIVE_PATH` is written only when the file was in a sub-directory. `FILENAME`
+is still written next to it, with the bare name. The tag is not critical, so
+compatibility works both ways:
+
+* images written by 0.1 have no path and are restored under their name;
+* 0.1 can read newer images, but restores all the files into one directory.
 
 Tags are never reused or renumbered once released.
 
@@ -44,7 +52,7 @@ Tags are never reused or renumbered once released.
    in `Header::extra`, so rewriting a container does not lose it.
 4. An unknown tag **with** the critical bit is an error: the reader cannot
    safely decode the file.
-5. A truncated field, a non-UTF-8 filename or a malformed `MTIME` is an error.
+5. A truncated field, a non-UTF-8 filename or path, or a malformed `MTIME` is an error.
 
 ## How to evolve the format
 

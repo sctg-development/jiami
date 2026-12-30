@@ -43,6 +43,12 @@ pub mod tag {
     pub const FILENAME: u16 = 0x0001;
     /// Original modification time, `u64` seconds since the Unix epoch.
     pub const MTIME: u16 = 0x0002;
+    /// Path below the encrypted directory, UTF-8, with `/` separators and the
+    /// file name included. Untrusted on read: see `filename` module.
+    ///
+    /// Deliberately not critical: a 0.1 reader skips it and still restores the
+    /// file under its plain [`FILENAME`], losing only the directories.
+    pub const RELATIVE_PATH: u16 = 0x0003;
 }
 
 /// Metadata stored next to the file content.
@@ -52,6 +58,11 @@ pub struct Header {
     pub filename: Option<String>,
     /// Original modification time in seconds since the Unix epoch.
     pub mtime: Option<u64>,
+    /// Path of the file below the directory given to `encrypt`, for example
+    /// `2026/summer/photo.jpg`. `None` when the file was not in a
+    /// sub-directory, which is always the case for files written by 0.1.
+    /// Validate it with [`crate::filename::sanitize_relative_path`].
+    pub relative_path: Option<String>,
     /// Non-critical fields written by a newer version that we do not know.
     /// Kept verbatim so that re-writing a container does not drop them.
     pub extra: Vec<(u16, Vec<u8>)>,
@@ -76,6 +87,9 @@ impl Header {
         }
         if let Some(mtime) = self.mtime {
             put(tag::MTIME, &mtime.to_le_bytes());
+        }
+        if let Some(path) = &self.relative_path {
+            put(tag::RELATIVE_PATH, path.as_bytes());
         }
         for (tag, value) in &self.extra {
             put(*tag, value);
@@ -141,6 +155,11 @@ impl Header {
                         .map_err(|_| JiamiError::InvalidContainer("invalid mtime field"))?;
                     header.mtime = Some(u64::from_le_bytes(bytes));
                 }
+                tag::RELATIVE_PATH => {
+                    let path = String::from_utf8(value.to_vec())
+                        .map_err(|_| JiamiError::InvalidContainer("path is not UTF-8"))?;
+                    header.relative_path = Some(path);
+                }
                 unknown if unknown & CRITICAL != 0 => {
                     return Err(JiamiError::InvalidContainer("unknown critical field"));
                 }
@@ -173,6 +192,7 @@ mod tests {
         let header = Header {
             filename: Some("photo.jpg".into()),
             mtime: Some(1_700_000_000),
+            relative_path: Some("été/photo.jpg".into()),
             extra: vec![],
         };
         assert_eq!(roundtrip(&header), header);
@@ -186,6 +206,7 @@ mod tests {
     #[test]
     fn unknown_non_critical_field_is_preserved() {
         let header = Header {
+            relative_path: None,
             extra: vec![(0x0100, b"future".to_vec())],
             ..Header::default()
         };
@@ -196,6 +217,7 @@ mod tests {
     fn unknown_critical_field_is_rejected() {
         let mut bytes = Vec::new();
         Header {
+            relative_path: None,
             extra: vec![(0x0100 | CRITICAL, vec![1])],
             ..Header::default()
         }

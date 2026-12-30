@@ -64,4 +64,35 @@ pub enum JiamiError {
     /// The filename stored inside the container cannot be used safely.
     #[error("unsafe filename stored in the container: {0:?}")]
     UnsafeFilename(String),
+
+    /// A path cannot be stored, because no computer could restore it later.
+    /// Raised while encrypting: found at decryption, the original may be gone.
+    #[error("this name cannot be restored safely on every system, rename the file first")]
+    UnstorableName,
+
+    /// A `--glob` or `--regex` pattern has a syntax error.
+    #[error("invalid pattern: {0}")]
+    InvalidPattern(String),
+
+    /// The combination of command-line arguments makes no sense.
+    #[error("{0}")]
+    Usage(String),
+
+    /// Two different files of one run would be restored at the same place.
+    #[error("two files have the same destination: {0}")]
+    DuplicatePath(String),
+
+    /// The inputs and the patterns select no file at all. An error, because a
+    /// mistyped pattern would otherwise look like a successful backup.
+    #[error("no file to process: check the directory and the --glob / --regex patterns")]
+    NothingSelected,
+
+    /// Some files of a batch failed; each reason has already been printed.
+    #[error("{failed} failed, {done} succeeded")]
+    Batch {
+        /// Number of files or directories that could not be processed.
+        failed: usize,
+        /// Number of files written.
+        done: usize,
+    },
 }
