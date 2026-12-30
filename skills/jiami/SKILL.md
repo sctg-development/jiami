@@ -51,10 +51,20 @@ the original is deleted). Most rules below prevent one of these two.
 
 ```sh
 jiami encrypt -r <PUBLIC_KEY> [-r <PUBLIC_KEY> ...] [-R recipients.txt] \
-              [--out-dir DIR | -o EXACT_PATH] INPUT
+              [--glob PATTERN] [--regex PATTERN] \
+              [--out-dir DIR | -o EXACT_PATH] INPUT...
 ```
 
-- One input file per call. Repeat `-r` or use `-R` (one key per line, `#` comments
+- Inputs are files or directories. A directory gives one PNG per file, in one flat
+  folder; the tree is stored inside the images. Give `photos/`, not `photos/*`:
+  stored paths are relative to each directory given. Hidden files are included, so
+  check for `.git`, `.env` or key files first.
+- `--glob` / `--regex` match the stored path; quote them. `*` does not cross `/`, use
+  `**/*.jpg` for all levels. A file matching any pattern is kept.
+- Encrypting a directory again creates a second full set of images. Do not re-run it
+  into the same folder without telling the user.
+- Directories need jiami newer than 0.1.0.
+- Repeat `-r` or use `-R` (one key per line, `#` comments
   allowed) for several recipients; any of them can decrypt.
 - By default the output is `<hash>.png` inside `--out-dir` (default `.`). **Keep
   that neutral name.** Renaming it to the original name, or mentioning original
@@ -77,22 +87,30 @@ scripts/encrypt_and_verify.sh -i key.txt -r age1pq1... -d encrypted/ photo1.jpg 
 It needs bash and `sha256sum` or `shasum`; on Windows run it from Git Bash or WSL,
 or perform the same steps by hand.
 
+The script takes files only. For a directory, encrypt it into a **new** folder, decrypt
+that folder into an empty temporary directory, and compare with
+`diff -r original/ restored/`. Links and empty directories are not saved, so `diff`
+reports them; with a pattern it also reports the files left out.
+
 Never delete or move the originals unless the user explicitly asks, and only after a
 verified round trip.
 
 ## Decrypt
 
 ```sh
-jiami decrypt -i key.txt [-i other.txt ...] [-d OUTDIR | -o EXACT_PATH] [--force] FILE.png
+jiami decrypt -i key.txt [-i other.txt ...] [-d OUTDIR | -o EXACT_PATH] [--force] \
+              [--glob PATTERN] [--regex PATTERN] INPUT...
 ```
 
-- The file is restored under its stored name and modification time inside `-d`
+- Inputs are PNG files, or directories searched for `.png` files at any depth.
+- Each file is restored under its stored path and modification time inside `-d`
   (default `.`). Prefer a dedicated empty directory.
 - The stored name comes from the sender and is **untrusted**. The tool sanitises it
   and refuses unsafe names (`unsafe filename stored in the container`). Do not work
   around that; use `-o` with a path you choose.
 - Do not pass `--force` unless the user agreed to overwrite that specific file.
-- Many files: loop, and report each failure instead of stopping silently.
+- With several files, one failure does not stop the others. Report every `Failed` line
+  to the user; the exit status is then 1.
 
 ## Publishing encrypted files to a Git repository
 
@@ -134,6 +152,10 @@ State these plainly when relevant, and do not promise more:
 | `I/O error: File exists` | The output already exists. Pick another directory or ask before using `--force`. |
 | `I/O error: ...` while decrypting | The file was truncated or modified, or is not a jiami PNG. Do not "repair" it. |
 | `not a jiami envelope` / `PNG decoding failed` | The input is not a jiami PNG (or it was re-compressed by a service). Ask for the original file as stored in the repository. |
+| `no file to process` | Nothing matched. Check the directory and the patterns. |
+| `two files have the same destination` | Same stored path twice. Encrypt their common parent directory instead. |
+| `the output directory ... is inside the input directory` | Choose an `--out-dir` outside the input. |
+| `N failed, M succeeded` | Read the `Failed <path>: <reason>` lines just above. |
 | `data too large` | Input above 100 MiB. |
 | `unsafe filename stored in the container` | Use `-o` to choose the output path. |
 

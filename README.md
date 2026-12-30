@@ -16,7 +16,9 @@ opaque binary blobs, while the content stays protected by modern encryption.
 - **Any file type**, up to 100 MiB (the hard per-file limit of GitHub).
 - **age keys**: post-quantum hybrid keys (default) and classic x25519 keys.
 - **Several recipients**: encrypt once, and any listed recipient can decrypt.
-- **Original file name and modification time are stored encrypted** inside
+- **Whole directories**: one image per file in a flat folder, and the original
+  tree is rebuilt on decryption. Glob and regex patterns select files.
+- **Original file name, path and modification time are stored encrypted** inside
   the file. The output file gets a neutral hash-based name.
 - **Extensible container format**: new metadata fields can be added without
   breaking older readers.
@@ -98,15 +100,49 @@ The output is named after a hash, for example `encrypted/f7b16aea....png`, so
 the original name does not appear in your repository. Use `-o path.png` to
 choose the exact output path.
 
+#### Directories
+
+```sh
+# Every file below photos/, hidden ones included, one image each
+jiami encrypt -R team-keys.txt photos/ --out-dir encrypted/
+
+# Only some of them
+jiami encrypt -R team-keys.txt photos/ --out-dir encrypted/ --glob '**/*.jpg'
+jiami encrypt -R team-keys.txt photos/ --out-dir encrypted/ --regex '^2026/.*\.(jpg|png)$'
+```
+
+- Paths are stored relative to the directory you give: `photos/2026/a.jpg` is
+  stored as `2026/a.jpg`. Give `photos/` rather than `photos/*`, which would
+  make each sub-directory a separate root.
+- Patterns apply to that stored path, with `/` on every system. Quote them, so
+  that your shell does not expand them. `*` stays within a directory and `**`
+  crosses them: use `**/*.jpg` for all levels. Both options can be repeated; a
+  file is kept when any pattern matches.
+- Symbolic links are skipped and empty directories are not kept.
+- The output directory cannot be inside the input directory.
+- Encrypting a directory again writes a complete new set of images.
+- When a file fails, the others are still processed; the failures are listed at
+  the end and the exit status is 1.
+
 ### 3. Decrypt
 
 ```sh
 jiami decrypt -i key.txt encrypted/f7b16aea....png -d restored/
 ```
 
-The file comes back with its original name and modification time. `decrypt`
-never overwrites an existing file unless you pass `--force`. Use
-`-o path` to ignore the stored name.
+The file comes back with its original name and modification time. Give a
+directory to restore everything it holds, with the original tree:
+
+```sh
+jiami decrypt -i key.txt encrypted/ -d restored/
+jiami decrypt -i key.txt encrypted/ -d restored/ --glob '2026/**'
+```
+
+Names are encrypted, so a pattern has to open every image to find its files.
+Images written by jiami 0.1 are still readable.
+
+`decrypt` never overwrites an existing file unless you pass `--force`. For a
+single image, use `-o path` to ignore the stored name.
 
 ## Use with AI agents
 
@@ -117,7 +153,7 @@ For Claude Code, copy the folder to `~/.claude/skills/jiami`.
 
 ## Security
 
-What `jiami` protects: the file content, its name, its date and any metadata
+What `jiami` protects: the file content, its name, its directories, its date and any metadata
 inside it (such as photo EXIF data).
 
 What it does **not** hide:

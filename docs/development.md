@@ -12,7 +12,7 @@
 
 ```text
 cargo build --release     # binary: target/release/jiami
-cargo test                # unit tests + tests/roundtrip.rs
+cargo test                # unit tests + tests/*.rs
 ```
 
 ## Tests
@@ -23,6 +23,8 @@ cargo test                # unit tests + tests/roundtrip.rs
 | `envelope.rs` | mask involution, round trips for many sizes, non-PNG and wrong-format input |
 | `filename.rs` | traversal, reserved names, look-alike names that must stay valid |
 | `keys.rs` | generated keys parse back, recipients and identity files |
+| `selection.rs` | patterns: `*` and `**`, combination of globs and regexes, syntax errors |
+| `tests/cli.rs` | the real binary: trees, patterns, conflicts, hostile paths, links, image written by 0.1.0 |
 | `tests/roundtrip.rs` | both key families, multi-recipient, stranger refused, empty and 3 MiB files, no `age-encryption.org` signature in the PNG, tampering, truncation |
 
 ## The `age` dependency

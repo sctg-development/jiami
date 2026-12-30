@@ -5,7 +5,7 @@
 The adversary can read, copy and keep forever everything in the public
 repository, including its full history, and can run offline attacks.
 
-Protected: the content, the original file name, the modification time, the
+Protected: the content, the original file name and directories, the modification time, the
 EXIF data and any other metadata inside the file (all are inside the age
 payload).
 
@@ -34,8 +34,16 @@ Treat identity files as long-term secrets; `keygen -o` creates them with mode
   last path component, then rejects empty names, `.`/`..`, control characters,
   `<>:"|?*`, trailing dots or spaces, names above 255 bytes and Windows device
   names. The check runs on every OS so an archive stays safe to copy elsewhere.
+* **Relative path**: also chosen by the sender. Every component follows the
+  rules above, and absolute paths, backslashes and paths above 4096 bytes are
+  refused. Nothing is repaired: the image is reported as failed.
+* **Symbolic links**: `decrypt` refuses to write through a link that exists
+  below the output directory. `encrypt` does not follow the links found in a
+  directory, and says so. This does not protect against another local program
+  that replaces a directory by a link during the run.
 * **No silent overwrite**: `decrypt` refuses to replace an existing file
-  unless `--force` is given.
+  unless `--force` is given. Even then, two images of the same run cannot
+  replace each other.
 * **Resource bounds**: container header (1 MiB), decoded image size and
   decrypted content (100 MiB) are all capped.
 * **Integrity**: age authenticates every chunk. Tampering or truncation is

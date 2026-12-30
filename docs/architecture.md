@@ -12,7 +12,7 @@
 
 ```text
 file
- └─► container   (filename, mtime, extensible TLV fields, then the raw content)
+ └─► container   (filename, path, mtime, extensible TLV fields, then the raw content)
       └─► age    (encrypted once, key wrapped for each of N recipients)
            └─► envelope  (masked bytes used as RGB samples of a PNG)
                 └─► <hash>.png
@@ -29,13 +29,32 @@ knowledge of the others' internals, so each can evolve on its own.
 | `crypto` | The only code that drives the `age` data path (`seal` / `open`). |
 | `keys` | Parsing recipients, loading identities, generating key pairs. |
 | `envelope` | Wrapping age bytes into a PNG and back (`wrap` / `unwrap`). |
-| `filename` | Validation of the untrusted filename stored in the container. |
+| `filename` | Validation of the untrusted filename and relative path stored in the container. |
 | `error` | The single error enum shared by all modules. |
-| `main.rs` | CLI (`clap`): `keygen`, `encrypt`, `decrypt`, and all file I/O. |
+| `main.rs` | CLI (`clap`): `keygen`, `encrypt`, `decrypt`, and all file reads and writes. |
+| `selection.rs` | Private to the binary: `--glob` / `--regex`, directory walk, conflict checks. |
 
 The library (`lib.rs`) exposes two high-level functions, `encrypt_to_png` and
 `decrypt_from_png`, which work on byte slices only. File-system access lives
 in the CLI so the library stays easy to test.
+
+## Several files
+
+One file always gives one image. A directory is therefore a flat list of
+images, and its structure is stored inside them (`RELATIVE_PATH`). There is no
+index: any subset of the images can be moved, deleted or decrypted alone.
+
+Consequences:
+
+* Selecting by name while decrypting means opening every image. `open_if` stops
+  after the header, so the content of the other files is not decrypted.
+* age is randomised, so encrypting a directory again writes new images with new
+  names next to the old ones. There is no incremental update.
+* Empty directories are not kept, as no image would carry them.
+
+Files are processed one after the other to bound memory. All the inputs are
+listed and checked before the first write. After that, a failure concerns one
+file only: the others go on, and the exit status is 1.
 
 ## Key families
 

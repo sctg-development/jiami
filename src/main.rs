@@ -1,6 +1,16 @@
 //! Command-line interface: `jiami keygen | encrypt | decrypt`.
+//!
+//! This file holds the argument definitions and all file reads and writes.
+//! Choosing which files to process is the job of the `selection` module, and
+//! the cryptography belongs to the library.
+//!
+//! Exit status: 0 when everything asked for was done, 1 for any failure
+//! (even one file out of a thousand), 2 for a syntax error found by `clap`.
+
+mod selection;
 
 use std::{
+    collections::HashSet,
     fs::{self, File, OpenOptions},
     io::Write,
     path::{Path, PathBuf},
@@ -10,14 +20,20 @@ use std::{
 
 use clap::{Args, Parser, Subcommand};
 use sctg_jiami::{
-    decrypt_from_png, encrypt_to_png,
-    filename::sanitize_stored_filename,
+    decrypt_from_png_if, encrypt_to_png,
+    filename::{sanitize_relative_path, sanitize_stored_filename},
     keys::{self, KeyKind},
-    Header, JiamiError, MAX_INPUT_BYTES,
+    BoxedIdentity, BoxedRecipient, Header, JiamiError, MAX_INPUT_BYTES,
 };
+use selection::{Failure, PathFilter, SourceFile};
 use sha2::{Digest, Sha256};
 
+/// Name given to a file whose image stores none.
+const DEFAULT_NAME: &str = "decrypted.bin";
+
 /// Encrypt files with age and hide them in PNG images.
+// Doc comments on the structures below are the text of `--help`: they are
+// written for users, not for maintainers.
 #[derive(Parser)]
 #[command(name = "jiami", version, about)]
 struct Cli {
@@ -25,16 +41,18 @@ struct Cli {
     command: Command,
 }
 
+/// Available commands.
 #[derive(Subcommand)]
 enum Command {
     /// Generate a new key pair.
     Keygen(KeygenArgs),
-    /// Encrypt a file into a PNG image.
+    /// Encrypt files or whole directories, one PNG image per file.
     Encrypt(EncryptArgs),
-    /// Decrypt a PNG image back into the original file.
+    /// Decrypt PNG images back into the original files and directories.
     Decrypt(DecryptArgs),
 }
 
+/// Arguments of `jiami keygen`.
 #[derive(Args)]
 struct KeygenArgs {
     /// Generate a classic x25519 key instead of a post-quantum one.
@@ -45,17 +63,43 @@ struct KeygenArgs {
     output: Option<PathBuf>,
 }
 
+/// Patterns shared by `encrypt` and `decrypt`.
+#[derive(Args)]
+struct FilterArgs {
+    /// Only process paths matching this glob, such as '**/*.jpg'. Can be
+    /// repeated; `*` stays within a directory, `**` crosses them.
+    #[arg(long = "glob", value_name = "PATTERN")]
+    globs: Vec<String>,
+    /// Only process paths matching this regular expression, such as
+    /// '^2026/.*\.jpg$'. Can be repeated and combined with --glob: matching one
+    /// pattern is enough.
+    #[arg(long = "regex", value_name = "PATTERN")]
+    regexes: Vec<String>,
+}
+
+impl FilterArgs {
+    /// Compiles the patterns; fails on a syntax error.
+    fn compile(&self) -> Result<PathFilter, JiamiError> {
+        PathFilter::new(&self.globs, &self.regexes)
+    }
+}
+
+/// Arguments of `jiami encrypt`.
 #[derive(Args)]
 struct EncryptArgs {
-    /// File to encrypt (any type, up to 100 MiB).
-    input: PathBuf,
+    /// Files or directories to encrypt (any type, up to 100 MiB per file).
+    /// Paths are stored relative to the directory given here.
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
+    #[command(flatten)]
+    filter: FilterArgs,
     /// Recipient public key; repeat the option for several recipients.
     #[arg(short = 'r', long = "recipient")]
     recipients: Vec<String>,
     /// File with one recipient public key per line.
     #[arg(short = 'R', long = "recipients-file")]
     recipients_files: Vec<PathBuf>,
-    /// Exact output path. By default a neutral hash-based name is used so the
+    /// Exact output path, for a single input file. By default a neutral hash-based name is used so the
     /// original name never leaks through the repository.
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -64,20 +108,24 @@ struct EncryptArgs {
     out_dir: PathBuf,
 }
 
+/// Arguments of `jiami decrypt`.
 #[derive(Args)]
 struct DecryptArgs {
-    /// PNG file produced by `jiami encrypt`.
-    input: PathBuf,
+    /// PNG files produced by `jiami encrypt`, or directories holding them.
+    #[arg(required = true)]
+    inputs: Vec<PathBuf>,
+    #[command(flatten)]
+    filter: FilterArgs,
     /// Identity file (private key); repeat for several files.
     #[arg(short = 'i', long = "identity", required = true)]
     identities: Vec<PathBuf>,
-    /// Exact output path, ignoring the stored file name.
+    /// Exact output path, for a single input file, ignoring the stored path.
     #[arg(short, long)]
     output: Option<PathBuf>,
-    /// Directory receiving the file under its stored name.
+    /// Directory receiving the files under their stored paths.
     #[arg(short = 'd', long, default_value = ".")]
     out_dir: PathBuf,
-    /// Overwrite the output file if it already exists.
+    /// Overwrite output files that already exist.
     #[arg(long)]
     force: bool,
 }
@@ -135,7 +183,7 @@ fn run_keygen(args: KeygenArgs) -> Result<(), JiamiError> {
     Ok(())
 }
 
-/// Encrypts one file into a PNG.
+/// Encrypts the selected files, each into its own PNG.
 fn run_encrypt(args: EncryptArgs) -> Result<(), JiamiError> {
     let mut recipients = Vec::new();
     for text in &args.recipients {
@@ -144,36 +192,65 @@ fn run_encrypt(args: EncryptArgs) -> Result<(), JiamiError> {
     for path in &args.recipients_files {
         recipients.extend(keys::read_recipients_file(path)?);
     }
-    if recipients.is_empty() {
-        return Err(JiamiError::NoRecipients);
-    }
+    // Trial on empty data: unusable recipients (none, or incompatible kinds)
+    // are reported once, instead of once per file of a large directory.
+    encrypt_to_png(&[], &Header::default(), &recipients)?;
 
+    let filter = args.filter.compile()?;
+    match args.output {
+        Some(_) => selection::require_single_file(&args.inputs)?,
+        None => selection::refuse_nested_output(&args.inputs, &args.out_dir)?,
+    }
+    // From here on the whole list is known and free of conflicts. Files are
+    // handled one by one, so memory use depends on the largest file only and
+    // not on the size of the directory.
+    let selected = selection::files_to_encrypt(&args.inputs, &filter)?;
+    let mut report = Report::new(&args.inputs, selected.failures);
+    for source in &selected.files {
+        let result = encrypt_file(source, &args, &recipients).map(|()| true);
+        report.add(&source.path, result);
+    }
+    report.finish()
+}
+
+/// Encrypts one file into a PNG.
+fn encrypt_file(
+    source: &SourceFile,
+    args: &EncryptArgs,
+    recipients: &[BoxedRecipient],
+) -> Result<(), JiamiError> {
     // Check the size before reading so a huge file is never loaded.
-    let metadata = fs::metadata(&args.input)?;
+    let metadata = fs::metadata(&source.path)?;
     if metadata.len() > MAX_INPUT_BYTES {
         return Err(JiamiError::TooLarge {
             size: metadata.len(),
             limit: MAX_INPUT_BYTES,
         });
     }
-    let content = fs::read(&args.input)?;
+    let content = fs::read(&source.path)?;
 
+    // Stored paths use `/` on every platform, so `Path` is not used to split
+    // them: on Windows it would also cut at backslashes.
+    let (directory, name) = match source.stored.rsplit_once('/') {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, source.stored.as_str()),
+    };
     let header = Header {
-        filename: args
-            .input
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned()),
+        // Always the bare name, which is all that jiami 0.1 understands.
+        filename: Some(name.to_string()),
         mtime: metadata
             .modified()
             .ok()
             .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
             .map(|elapsed| elapsed.as_secs()),
+        // Without a directory, the path would only repeat the name.
+        relative_path: directory.map(|_| source.stored.clone()),
         extra: Vec::new(),
     };
-    let png_bytes = encrypt_to_png(&content, &header, &recipients)?;
+    let png_bytes = encrypt_to_png(&content, &header, recipients)?;
 
-    let target = match args.output {
-        Some(path) => path,
+    let target = match &args.output {
+        Some(path) => path.clone(),
         None => {
             // Name = hash of the output, so it reveals nothing about the input.
             let digest = Sha256::digest(&png_bytes);
@@ -187,33 +264,162 @@ fn run_encrypt(args: EncryptArgs) -> Result<(), JiamiError> {
     Ok(())
 }
 
-/// Decrypts one PNG and restores the file under its (validated) stored name.
+/// Decrypts the selected PNGs and rebuilds their directories.
 fn run_decrypt(args: DecryptArgs) -> Result<(), JiamiError> {
     let mut identities = Vec::new();
     for path in &args.identities {
         identities.extend(keys::load_identities(path)?);
     }
-    let png_bytes = fs::read(&args.input)?;
-    let (header, content) = decrypt_from_png(&png_bytes, &identities)?;
+    let filter = args.filter.compile()?;
+    if args.output.is_some() {
+        selection::require_single_file(&args.inputs)?;
+    }
+    let selected = selection::images_to_decrypt(&args.inputs);
+    let mut report = Report::new(&args.inputs, selected.failures);
+    let mut written = HashSet::new();
+    for image in &selected.files {
+        let result = decrypt_image(image, &args, &identities, &filter, &mut written);
+        report.add(image, result);
+    }
+    report.finish()
+}
 
-    let target = match args.output {
-        Some(path) => path,
-        None => {
-            let stored = header.filename.as_deref().unwrap_or("decrypted.bin");
-            let name = sanitize_stored_filename(stored)?;
-            fs::create_dir_all(&args.out_dir)?;
-            args.out_dir.join(name)
-        }
+/// Decrypts one PNG and restores the file under its (validated) stored path.
+///
+/// Returns false, without writing anything, when `filter` declines the stored
+/// path. `written` holds the files already restored by this run.
+fn decrypt_image(
+    image: &Path,
+    args: &DecryptArgs,
+    identities: &[BoxedIdentity],
+    filter: &PathFilter,
+    written: &mut HashSet<PathBuf>,
+) -> Result<bool, JiamiError> {
+    let png_bytes = fs::read(image)?;
+    // The filter sees the stored path as is. It is only compared here: it is
+    // validated later, before it is used to write anything.
+    let accept = |header: &Header| {
+        let stored = header.relative_path.as_ref().or(header.filename.as_ref());
+        filter.matches(stored.map_or(DEFAULT_NAME, String::as_str))
     };
+    let Some((header, content)) = decrypt_from_png_if(&png_bytes, identities, accept)? else {
+        return Ok(false);
+    };
+
+    let target = match &args.output {
+        Some(path) => path.clone(),
+        None => prepare_target(&args.out_dir, &header)?,
+    };
+    // `--force` is meant for files of an earlier run. Two images of this run
+    // with the same path would otherwise silently destroy one of the files.
+    // The resolved path also catches names that differ only by their case.
+    if fs::canonicalize(&target).is_ok_and(|real| written.contains(&real)) {
+        return Err(JiamiError::DuplicatePath(target.display().to_string()));
+    }
     let mut file = open_output(&target, args.force, false)?;
     file.write_all(&content)?;
+    written.insert(fs::canonicalize(&target)?);
     if let Some(secs) = header.mtime {
         // Best effort: restoring the date is a convenience, never a reason to
         // fail a decryption that already succeeded.
         let _ = file.set_modified(UNIX_EPOCH + Duration::from_secs(secs).min(far_future()));
     }
     eprintln!("Wrote {}", target.display());
-    Ok(())
+    Ok(true)
+}
+
+/// Returns where to restore a file below `out_dir`, and creates the missing
+/// directories.
+///
+/// Symbolic links already present below `out_dir` are refused: with them, a
+/// harmless-looking stored path could still write somewhere else. `out_dir`
+/// itself may be a link, as the user chose it.
+fn prepare_target(out_dir: &Path, header: &Header) -> Result<PathBuf, JiamiError> {
+    let relative = match &header.relative_path {
+        Some(path) => sanitize_relative_path(path)?,
+        None => {
+            let name = header.filename.as_deref().unwrap_or(DEFAULT_NAME);
+            PathBuf::from(sanitize_stored_filename(name)?)
+        }
+    };
+    // Checked one level at a time, as a link can stand for any directory of the
+    // path and not only for the last one.
+    let mut target = out_dir.to_path_buf();
+    for component in &relative {
+        target.push(component);
+        if fs::symlink_metadata(&target).is_ok_and(|found| found.is_symlink()) {
+            return Err(JiamiError::Usage(format!(
+                "refusing to write through the symbolic link {}",
+                target.display()
+            )));
+        }
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(target)
+}
+
+/// Outcome of a run over one or several files.
+struct Report {
+    // `done` and `failures` do not add up to the number of images: those that
+    // the patterns decline are counted nowhere.
+    /// False for a single file, whose messages stay those of jiami 0.1.
+    batch: bool,
+    done: usize,
+    failures: Vec<Failure>,
+}
+
+impl Report {
+    /// Starts a report with the problems met while listing the files.
+    fn new(inputs: &[PathBuf], failures: Vec<Failure>) -> Self {
+        Self {
+            batch: selection::is_batch(inputs),
+            done: 0,
+            failures,
+        }
+    }
+
+    /// Records the result for one file; `Ok(false)` means "not selected".
+    fn add(&mut self, path: &Path, result: Result<bool, JiamiError>) {
+        match result {
+            Ok(written) => self.done += usize::from(written),
+            Err(error) => self.failures.push(Failure {
+                path: path.to_path_buf(),
+                error,
+            }),
+        }
+    }
+
+    /// Prints the failures together at the end, where they cannot scroll away
+    /// behind thousands of successes.
+    ///
+    /// # Errors
+    /// An error when any file failed or when none was selected, so that the
+    /// exit status is 0 only if everything asked for was done.
+    fn finish(mut self) -> Result<(), JiamiError> {
+        if self.failures.is_empty() {
+            if self.done == 0 {
+                return Err(JiamiError::NothingSelected);
+            }
+            if self.batch {
+                eprintln!("{} file(s) written", self.done);
+            }
+            return Ok(());
+        }
+        // A single file keeps the plain `jiami: <reason>` message, on which
+        // scripts written for version 0.1 may rely.
+        if !self.batch {
+            return Err(self.failures.remove(0).error);
+        }
+        for Failure { path, error } in &self.failures {
+            eprintln!("Failed {}: {error}", path.display());
+        }
+        Err(JiamiError::Batch {
+            failed: self.failures.len(),
+            done: self.done,
+        })
+    }
 }
 
 /// Upper bound for restored timestamps. A forged huge value would otherwise

@@ -1,6 +1,6 @@
 [package]
 name = "sctg-jiami"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.89"
 description = "Encrypt any file with age and store it as a PNG image of noise"
@@ -13,9 +13,14 @@ categories = ["command-line-utilities", "cryptography"]
 age = "=0.13.0"
 clap = { version = "4.6.10", features = ["derive"] }
 getrandom = "0.4.4"
+# Patterns of `--glob` and `--regex`, only used by the command line.
+globset = "0.4.22"
 png = "0.18.1"
+regex = "1.13.2"
 sha2 = "0.11.0"
 thiserror = "2.0.24"
+# Version 2 on purpose: `age` already brings it, so nothing new is compiled.
+walkdir = "2.5"
 
 [dev-dependencies]
 tempfile = "3.27.0"

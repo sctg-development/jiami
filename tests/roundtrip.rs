@@ -26,6 +26,7 @@ fn header() -> Header {
     Header {
         filename: Some("photo.jpg".into()),
         mtime: Some(1_700_000_000),
+        relative_path: Some("2026/photo.jpg".into()),
         extra: vec![],
     }
 }

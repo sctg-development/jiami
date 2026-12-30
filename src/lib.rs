@@ -7,7 +7,7 @@
 //! # Pipeline
 //!
 //! ```text
-//! file ──► container (filename, mtime, extensible TLV fields + content)
+//! file ──► container (filename, path, mtime, extensible TLV fields + content)
 //!      ──► age encryption to N recipients (pq and/or classic keys)
 //!      ──► envelope: masked bytes as RGB pixels ──► PNG
 //! ```
@@ -58,7 +58,8 @@ pub fn encrypt_to_png(
 /// Decrypts the bytes of a PNG produced by [`encrypt_to_png`].
 ///
 /// The returned header is untrusted data: validate the filename with
-/// [`filename::sanitize_stored_filename`] before touching the file system.
+/// [`filename::sanitize_stored_filename`], and the relative path with
+/// [`filename::sanitize_relative_path`], before touching the file system.
 ///
 /// # Errors
 /// See [`envelope::unwrap`] and [`crypto::open`].
@@ -68,4 +69,20 @@ pub fn decrypt_from_png(
 ) -> Result<(Header, Vec<u8>), JiamiError> {
     let age_bytes = envelope::unwrap(png_bytes)?;
     crypto::open(&age_bytes, identities)
+}
+
+/// Same as [`decrypt_from_png`], but returns `None` without decrypting the
+/// content when `accept` returns false for the header.
+///
+/// Meant for picking files by name among many images: see [`crypto::open_if`].
+///
+/// # Errors
+/// Same as [`decrypt_from_png`].
+pub fn decrypt_from_png_if(
+    png_bytes: &[u8],
+    identities: &[BoxedIdentity],
+    accept: impl FnOnce(&Header) -> bool,
+) -> Result<Option<(Header, Vec<u8>)>, JiamiError> {
+    let age_bytes = envelope::unwrap(png_bytes)?;
+    crypto::open_if(&age_bytes, identities, accept)
 }
