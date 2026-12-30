@@ -138,11 +138,42 @@ jiami decrypt -i key.txt encrypted/ -d restored/
 jiami decrypt -i key.txt encrypted/ -d restored/ --glob '2026/**'
 ```
 
+#### In CI/CD
+
+The private key can be given as text instead of a file:
+
+```yaml
+# GitHub Actions
+- run: jiami decrypt encrypted/ -d restored/
+  env:
+    JIAMI_IDENTITY_KEY: ${{ secrets.JIAMI_IDENTITY_KEY }}
+```
+
+The secret holds either the `AGE-SECRET-KEY-...` line or the whole key file.
+`-k AGE-SECRET-KEY-...` does the same as an option, but a command line is visible
+in the list of processes, in the shell history and sometimes in logs: prefer the
+variable. For encryption, `-r age1pq1...` already takes the public key directly.
+
+The [CI/CD guide](skills/jiami/references/ci.md) shows how to install `jiami` in a
+GitHub workflow, encrypt and decrypt, with a complete example.
+
 Names are encrypted, so a pattern has to open every image to find its files.
 Images written by jiami 0.1 are still readable.
 
 `decrypt` never overwrites an existing file unless you pass `--force`. For a
 single image, use `-o path` to ignore the stored name.
+
+### 4. Upgrade
+
+```sh
+jiami upgrade --check   # only tell whether a newer version exists
+jiami upgrade           # install it in place of the current program
+```
+
+This downloads the latest release for your platform, checks its SHA-256 sum,
+runs the new program once, and only then replaces the old one. It works the same
+on Linux, macOS and Windows and needs no other program. `jiami` never uses the
+network outside this command. Version 0.2.0 and older do not have it.
 
 ## Use with AI agents
 

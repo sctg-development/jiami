@@ -66,6 +66,8 @@ impl Workspace {
     fn run(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_jiami"))
             .current_dir(self.folder.path())
+            // A key defined on the computer of the developer must not help.
+            .env_remove("JIAMI_IDENTITY_KEY")
             .args(args)
             .output()
             .unwrap()
@@ -286,6 +288,44 @@ fn a_missing_input_does_not_stop_the_others() {
     let messages = failure(work.encrypt(&["missing", "src", "--out-dir", "images"]));
     assert!(messages.contains("Failed missing"), "{messages}");
     assert_eq!(files_below(&work.path("images")).len(), 4);
+}
+
+/// CI jobs have secrets as text, not as files.
+#[test]
+fn the_private_key_can_be_given_without_a_file() {
+    let work = Workspace::new();
+    let file = fs::read_to_string(work.path("key.txt")).unwrap();
+    let key = file.lines().last().unwrap();
+    assert_ok(work.encrypt(&["src", "--out-dir", "images"]));
+
+    assert_ok(work.run(&["decrypt", "-k", key, "images", "-d", "argument"]));
+    assert_eq!(files_below(&work.path("argument")).len(), 4);
+
+    let with_variable = |value: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_jiami"))
+            .current_dir(work.folder.path())
+            .env("JIAMI_IDENTITY_KEY", value)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    // The whole key file pasted as a secret must work too.
+    assert_ok(with_variable(
+        &file,
+        &["decrypt", "images", "-d", "variable"],
+    ));
+    assert_eq!(files_below(&work.path("variable")).len(), 4);
+
+    // An undefined secret is an empty text for most CI systems.
+    let messages = failure(with_variable("", &["decrypt", "images", "-d", "none"]));
+    assert!(messages.contains("no identity"), "{messages}");
+
+    // Neither the help nor an error may copy the key into a log.
+    let help = with_variable(key, &["decrypt", "--help"]);
+    assert!(!String::from_utf8(help.stdout).unwrap().contains(key));
+    let typo = format!("{key}X");
+    let messages = failure(with_variable(&typo, &["decrypt", "images", "-d", "none"]));
+    assert!(!messages.contains(key), "{messages}");
 }
 
 /// Links need special rights on Windows, hence the restriction.

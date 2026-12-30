@@ -1,6 +1,6 @@
 ---
 name: jiami
-description: Use the jiami command-line tool to encrypt any file with age keys into a PNG image of noise, and to decrypt such PNGs back. Make sure to use this skill whenever the user wants to store private files or photos in a public (or any shared) Git repository, mentions jiami, "encrypted PNG", "noise image", age keys for files, encrypting files for several recipients, or hands you a PNG that may be a jiami file to decrypt, even if they do not name the tool. Also use it before any git add/commit/push of encrypted images.
+description: Use the jiami command-line tool to encrypt any file with age keys into a PNG image of noise, and to decrypt such PNGs back. Make sure to use this skill whenever the user wants to store private files or photos in a public (or any shared) Git repository, mentions jiami, "encrypted PNG", "noise image", age keys for files, encrypting files for several recipients, or hands you a PNG that may be a jiami file to decrypt, even if they do not name the tool. Also use it before any git add/commit/push of encrypted images, and to add encryption or decryption of files to a CI/CD pipeline or GitHub Actions workflow (private configuration, encrypted artifacts, age key in a secret).
 ---
 
 # jiami
@@ -27,6 +27,8 @@ the original is deleted). Most rules below prevent one of these two.
    You are allowed to download pre-built binaries from the official release page.
    The trusted public address of the GitHub repository is `
    Do not download binaries from other sources. For security only the official release page is trusted or the official source code built locally. If you build it yourself, verify the commit hash matches the latest release.
+   `jiami upgrade` (0.3.0 or newer) replaces the program by the latest official
+   release; `jiami upgrade --check` only looks. Ask the user before upgrading.
 2. Find out what the user wants: encrypt or decrypt, which files, which recipients,
    and where the output goes.
 
@@ -35,6 +37,10 @@ the original is deleted). Most rules below prevent one of these two.
 - **Never read, print, `cat`, log, copy or commit an identity file** (the private
   key, lines starting with `AGE-SECRET-KEY`). You only ever pass its *path* to
   `jiami decrypt -i`. If you must check that it exists, use `ls`, not `cat`.
+- `decrypt` also takes the key as text, through the variable `JIAMI_IDENTITY_KEY` or
+  `-k KEY`. This is for CI jobs, where the secret store sets the variable. Never type
+  a private key in a command yourself, never use `-k` with a real key in a script,
+  and never print the variable.
 - The public key (`age1...`) is safe to display and to commit.
 - Create keys with `jiami keygen -o key.txt` (file mode 0600). Without `-o` the
   private key goes to stdout and ends up in the conversation. The public key is
@@ -63,7 +69,7 @@ jiami encrypt -r <PUBLIC_KEY> [-r <PUBLIC_KEY> ...] [-R recipients.txt] \
   `**/*.jpg` for all levels. A file matching any pattern is kept.
 - Encrypting a directory again creates a second full set of images. Do not re-run it
   into the same folder without telling the user.
-- Directories need jiami newer than 0.1.0.
+- Directories need jiami 0.2.0 or newer.
 - Repeat `-r` or use `-R` (one key per line, `#` comments
   allowed) for several recipients; any of them can decrypt.
 - By default the output is `<hash>.png` inside `--out-dir` (default `.`). **Keep
@@ -126,6 +132,22 @@ Before the first `git add` in a repository that is, or may become, public:
    content).
 4. If the user wants a name-to-hash mapping, keep it outside the repository, or
    encrypt it with jiami like any other file.
+
+## CI/CD and GitHub Actions
+
+Read [references/ci.md](references/ci.md) before writing or changing a workflow. It
+has tested steps to copy (install on every runner, encrypt, decrypt), a complete
+example and the error messages. In short:
+
+1. Copy the install step as it is: fixed version, attestation verified.
+2. Encrypt with `-R` on a committed file of public keys, or on a file written from the
+   secret `JIAMI_RECIPIENTS`.
+3. Decrypt with the secret `JIAMI_IDENTITY_KEY` in the `env:` of that single step, into
+   `$RUNNER_TEMP`. No key file and no `-k` are needed.
+4. Let the **user** create the CI key and the secret. Give them the commands of the
+   guide; do not ask them to paste a private key in the conversation.
+5. Check that no later step uploads, caches, commits or prints decrypted files, and
+   that the workflow does not expose the secret to pull requests from forks.
 
 ## What jiami does not do
 

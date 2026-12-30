@@ -28,6 +28,16 @@ key ever leaks, every file encrypted to that recipient is exposed for good.
 Treat identity files as long-term secrets; `keygen -o` creates them with mode
 `0600` on Unix.
 
+## Private keys given as text
+
+`decrypt` takes a private key from a file (`-i`), an option (`-k`) or the variable
+`JIAMI_IDENTITY_KEY`. The option is the weakest: other users of the computer can
+read command lines, and shells record them. The variable is only readable by the
+same user and by child processes (`jiami decrypt` starts none).
+
+A key never appears in messages: errors do not repeat it and `--help` hides the
+value of the variable. A malformed key is reported without any detail.
+
 ## Untrusted input on decryption
 
 * **Filename**: chosen by whoever encrypted the file. `filename.rs` keeps the
@@ -50,6 +60,21 @@ Treat identity files as long-term secrets; `keygen -o` creates them with mode
   reported as an error (see the tamper and truncation tests).
 * **Timestamp**: the restored mtime is capped a year in the future so a forged
   value cannot overflow time arithmetic. Restoring it is best effort.
+
+## Upgrades
+
+`jiami upgrade` runs a downloaded program, so it checks in this order:
+
+| Check | Protects against |
+|---|---|
+| HTTPS only, embedded certificate authorities | a modified download on the network |
+| SHA-256 sum | a damaged download. Not a proof of origin: the sums come from the same release. |
+| Test run of the new program | a program that cannot start on this computer |
+
+None of them proves who built the program: someone able to modify the releases of
+the repository could serve another one. `upgrade` does not verify the build
+provenance attestation. To do so, download the archive by hand and run
+`gh attestation verify` as shown in the README.
 
 ## Known limitations
 

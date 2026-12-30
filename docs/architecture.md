@@ -32,11 +32,25 @@ knowledge of the others' internals, so each can evolve on its own.
 | `filename` | Validation of the untrusted filename and relative path stored in the container. |
 | `error` | The single error enum shared by all modules. |
 | `main.rs` | CLI (`clap`): `keygen`, `encrypt`, `decrypt`, and all file reads and writes. |
+| `upgrade.rs` | Private to the binary: `jiami upgrade`. |
 | `selection.rs` | Private to the binary: `--glob` / `--regex`, directory walk, conflict checks. |
 
 The library (`lib.rs`) exposes two high-level functions, `encrypt_to_png` and
 `decrypt_from_png`, which work on byte slices only. File-system access lives
 in the CLI so the library stays easy to test.
+
+## Upgrade
+
+`upgrade.rs`, private to the binary, is the only code that uses the network, and
+only when the user runs `jiami upgrade`. There is no automatic check: a tool
+that handles private files should not contact a server unasked.
+
+It needs no external program: HTTPS (`ureq`, `rustls` with `ring`), the
+certificate authorities (`webpki-roots`) and the archive reader are embedded.
+A private authority installed on the computer, as some company proxies use, is
+therefore not recognised. The latest version comes from the redirection of the
+`/releases/latest` page, which has no quota, unlike the API. See
+[security.md](security.md) for what is verified.
 
 ## Several files
 

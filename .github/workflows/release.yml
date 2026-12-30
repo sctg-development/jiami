@@ -66,8 +66,7 @@ jobs:
           rustup toolchain install stable --profile minimal --target "$TARGET" --no-self-update
           rustup default stable
 
-      # Not needed by the current pure-Rust dependencies, but it provides
-      # musl-gcc so a future dependency with C code still builds.
+      # Provides musl-gcc, for the C code of `ring` (TLS of `jiami upgrade`).
       - name: Install musl tools
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update -qq && sudo apt-get install -y -qq musl-tools
@@ -116,6 +115,8 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             archive="$name.zip"
             7z a -tzip "$archive" "$name" > /dev/null
+            # Read by `jiami upgrade`, which handles a single archive format.
+            tar -czf "$name.tar.gz" "$name"
           else
             archive="$name.tar.gz"
             tar -czf "$archive" "$name"

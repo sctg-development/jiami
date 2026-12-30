@@ -29,8 +29,8 @@ nothing, which is the safe way to test the packaging.
 |---|---|---|
 | `x86_64-apple-darwin` | `macos-15-intel` | `.tar.gz` |
 | `aarch64-apple-darwin` | `macos-latest` | `.tar.gz` |
-| `x86_64-pc-windows-msvc` | `windows-latest` | `.zip` |
-| `aarch64-pc-windows-msvc` | `windows-11-arm` | `.zip` |
+| `x86_64-pc-windows-msvc` | `windows-latest` | `.zip`, `.tar.gz` |
+| `aarch64-pc-windows-msvc` | `windows-11-arm` | `.zip`, `.tar.gz` |
 | `x86_64-unknown-linux-musl` | `ubuntu-24.04` | `.tar.gz` |
 | `aarch64-unknown-linux-musl` | `ubuntu-24.04-arm` | `.tar.gz` |
 
@@ -41,7 +41,10 @@ avoids cross compilers and lets the tests and the smoke test
 * **musl** binaries are fully static and run on any Linux distribution.
 * **Windows** binaries use the static C runtime (`+crt-static`), so users do not
   need the Visual C++ redistributable.
-* **No Homebrew or MacPorts is needed**: all dependencies are pure Rust. If a
+* **Windows has two archives** with the same content: `.zip` for people, and
+  `.tar.gz` for `jiami upgrade`, which reads this format only.
+* **No Homebrew or MacPorts is needed**: the only C code is in `ring`, which
+  the compiler of each runner can build. If a
   future dependency needs a C library on `macos-15-intel`, install it with
   MacPorts, because Homebrew no longer ships binary packages for Intel Macs.
 * macOS binaries are **not signed or notarised**. Users may have to allow them
@@ -50,7 +53,7 @@ avoids cross compilers and lets the tests and the smoke test
 
 ### What a release contains
 
-* one archive per target (binary, `README.md`, `LICENSE`);
+* the archives of each target (binary, `README.md`, `LICENSE`);
 * `jiami.skill`, the agent skill from `skills/jiami`;
 * `SHA256SUMS` covering all of the above;
 * a signed build provenance attestation for every file.
@@ -58,10 +61,15 @@ avoids cross compilers and lets the tests and the smoke test
 Verify a download with `gh attestation verify <file> --repo <owner>/<repo>`.
 A tag with a suffix (`v1.0.0-rc.1`) is published as a pre-release.
 
+`jiami upgrade` relies on the archive names, on their inner folder, on
+`SHA256SUMS` and on the workflow file name. Changing any of them breaks the
+upgrade of the programs already installed.
+
 ## How to cut a release
 
 1. Set the new `version` in `Cargo.toml` and refresh the lock file
    (`cargo update -p sctg-jiami`, or `cargo build`).
+   Also update `VERSION` in `skills/jiami/references/ci.md` (two places).
 2. Commit, and make sure CI is green on `main`.
 3. Tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
 
